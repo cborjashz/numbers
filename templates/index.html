@@ -132,7 +132,7 @@
             <!-- Formulario de venta -->
             <div class="form-row">
                 <input type="text" id="clienteInput" placeholder="Cliente">
-                <input type="number" id="precioInput" placeholder="Precio L." step="0.01">
+                <input type="number" id="precioInput" placeholder="Precio L." step="0.01" disabled style="opacity: 0.5; cursor: not-allowed;">
             </div>
 
             <!-- Selectores de fecha y cierre (misma fila) -->
@@ -266,6 +266,9 @@
                     localStorage.setItem('loteria_token', data.token);
                     localStorage.setItem('loteria_usuario', data.usuario);
                     localStorage.setItem('loteria_domingo', data.domingo ? 'true' : 'false');
+                    
+                    // Guardamos el límite de venta. Si viene nulo, guardamos un string vacío.
+                    localStorage.setItem('loteria_limite_venta', data.limite_venta !== null ? data.limite_venta : '');                    
 
                     document.getElementById('userDisplay').innerText = '👤 ' + currentUser;
                     document.getElementById('loginBox').classList.remove('active');
@@ -382,6 +385,8 @@
             localStorage.removeItem('loteria_token');
             localStorage.removeItem('loteria_usuario');
             localStorage.removeItem('loteria_domingo');
+            localStorage.removeItem('loteria_limite_venta');
+
             currentUser = null;
             currentToken = null;
             selectedNumbers = [];
@@ -590,11 +595,29 @@
             }
         }
 
+        // Función auxiliar para validar si un precio excede el límite permitido
+        function validarLimiteVenta(precio) {
+            const limiteStr = localStorage.getItem('loteria_limite_venta');
+            if (!limiteStr) return true; // Si no hay límite configurado, permitir
+            
+            const limite = parseFloat(limiteStr);
+            if (isNaN(limite)) return true; // Si no es un número válido, ignorar
+
+            if (precio > limite) {
+                alert(`❌ El precio ingresado (L. ${precio.toFixed(2)}) supera el límite permitido de L. ${limite.toFixed(2)} por número.`);
+                return false;
+            }
+            return true;
+        }
+
         function toggleNumber(num, btn) {
             // 1. SIEMPRE revisar primero si hay un precio global definido
             const precioGlobal = parseFloat(document.getElementById('precioGlobalInput').value);
 
             if (precioGlobal && precioGlobal > 0) {
+                // VALIDACIÓN DE LÍMITE
+                if (!validarLimiteVenta(precioGlobal)) return;
+
                 // Si hay precio global, agregar directamente (sin importar si ya estaba seleccionado)
                 btn.classList.add('selected');
                 agregarAResumen(num, precioGlobal);
@@ -636,6 +659,10 @@
                 alert('❌ Ingrese un precio válido mayor a 0');
                 return;
             }
+
+            // VALIDACIÓN DE LÍMITE
+            if (!validarLimiteVenta(precio)) return;
+
 
             // Caso 1: Es una opción rápida (hay números pendientes en pendingQuickNumbers)
             if (pendingQuickNumbers && pendingQuickNumbers.length > 0) {
@@ -1293,6 +1320,20 @@
                 return;
             }
 
+            // VALIDACIÓN DE LÍMITE MASIVA (Intérprete IA)
+            const limiteStr = localStorage.getItem('loteria_limite_venta');
+            if (limiteStr) {
+                const limite = parseFloat(limiteStr);
+                if (!isNaN(limite)) {
+                    for (let item of items) {
+                        if (item.precio > limite) {
+                            msgDiv.innerHTML = `<span style="color: #ff5555;">❌ El número ${item.numero} tiene un precio de L. ${item.precio.toFixed(2)}, el cual supera el límite permitido de L. ${limite.toFixed(2)}.</span>`;
+                            return; // Detiene la importación completa
+                        }
+                    }
+                }
+            }
+
             // Cargar los números en el tablero y en la tabla resumen
             items.forEach(item => {
                 const num = item.numero;
@@ -1374,10 +1415,47 @@
                 let limpia = linea.trim();
                 if (!limpia) return;
 
-                // --- FORMATO 6: NÚMERO + "d" + PRECIO (acepta "d" o "dd") ---
-                // Ejemplo: "51d50" → 51 a 50
-                // Ejemplo: "02dd40" → 02 a 40 (tolera el doble "d" por error de tipeo)
-                // Ejemplo: "51 d 50" → 51 a 50 (acepta espacios alrededor de la "d")
+                // --- NUEVO FORMATO: LÍNEA X (Genera decena completa) ---
+                // Acepta errores ortográficos como "cpn", "com", "cn"
+                const lineaRegex = /^linea\s+([0-9])\s+(?:con|cpn|com|cn|cno|a|de|por)\s+(\d+(?:\.\d+)?)\s*(?:lps|lempiras?)?$/i;
+                let lineaMatch = limpia.match(lineaRegex);
+                if (lineaMatch) {
+                    const decena = lineaMatch[1]; 
+                    const precio = parseFloat(lineaMatch[2]);
+                    
+                    if (precio > 0) {
+                        for (let i = 0; i <= 9; i++) {
+                            const numero = `${decena}${i}`; 
+                            items.push({ numero: numero, precio: precio });
+                        }
+                        return; 
+                    }
+                }
+
+                // --- NUEVO FORMATO: UN SOLO GRUPO DE 4 DÍGITOS ---
+                // Acepta errores ortográficos
+                const grupoUnicoRegex = /^(\d{4})\s+(?:con|cpn|com|cn|cno|a|de|por)\s+(\d+(?:\.\d+)?)\s*(?:lps|lempiras?)?$/i;
+                let grupoUnicoMatch = limpia.match(grupoUnicoRegex);
+                if (grupoUnicoMatch) {
+                    const grupo = grupoUnicoMatch[1];
+                    const precio = parseFloat(grupoUnicoMatch[2]);
+                    if (precio > 0) {
+                        const num1 = grupo.substring(0, 2);
+                        const num2 = grupo.substring(2, 4);
+                        const val1 = parseInt(num1, 10);
+                        const val2 = parseInt(num2, 10);
+                        
+                        if (!isNaN(val1) && val1 >= 0 && val1 <= 99) {
+                            items.push({ numero: num1, precio: precio });
+                        }
+                        if (!isNaN(val2) && val2 >= 0 && val2 <= 99) {
+                            items.push({ numero: num2, precio: precio });
+                        }
+                        return; 
+                    }
+                }
+
+                // --- FORMATO 6: NÚMERO + "d" + PRECIO ---
                 const formatoDRegex = /^(\d{2})\s*d+\s*(\d+)$/i;
                 let dMatch = limpia.match(formatoDRegex);
                 if (dMatch) {
@@ -1385,22 +1463,18 @@
                     const precio = parseInt(dMatch[2], 10);
                     if (precio > 0 && parseInt(numero, 10) >= 0 && parseInt(numero, 10) <= 99) {
                         items.push({ numero: numero, precio: precio });
-                        return; // Ya procesamos esta línea
+                        return; 
                     }
                 }
 
-                // --- FORMATO 5: NÚMEROS CON "CON LPS" (números separados + con Lps + precio) ---
-
-                // --- FORMATO 5: NÚMEROS CON "CON LPS" (números separados + con Lps + precio) ---
-                // Ejemplo: "83 79 con Lps 100" → 83 y 79 a 100
-                // Ejemplo: "66 67 85 58 12 21 13 31 27 72 con Lps 25" → 10 números a 25
-                const conLpsRegex = /^([\d\s,\.]+)\s+con\s+Lps\s+(\d+)$/i;
+                // --- FORMATO 5: NÚMEROS CON "CON LPS" ---
+                // Acepta errores ortográficos
+                const conLpsRegex = /^([\d\s,\.]+)\s+(?:con|cpn|com|cn|cno)\s+Lps\s+(\d+)$/i;
                 let conLpsMatch = limpia.match(conLpsRegex);
                 if (conLpsMatch) {
                     const numerosStr = conLpsMatch[1].trim();
                     const precio = parseInt(conLpsMatch[2], 10);
                     if (precio > 0) {
-                        // Separar los números por coma, punto o espacio
                         const numeros = numerosStr.split(/[\s,\.]+/).filter(n => n !== '');
                         numeros.forEach(num => {
                             const val = parseInt(num, 10);
@@ -1408,39 +1482,38 @@
                                 items.push({ numero: num.padStart(2, '0'), precio: precio });
                             }
                         });
-                        return; // Ya procesamos esta línea
+                        return; 
                     }
                 }
 
-                // --- FORMATO 1: REVES Y DERECHO (grupos de 4 dígitos + precio) ---
-                // Ejemplo: "2772 7557 con 50 lps" → 27,72,75,57 a 50
-                // Ejemplo: "6446 0330 80 con 45 lps" → 64,46,03,30,80 a 45
-                const revesDerechoRegex = /(\d{4}\s+\d{4}(?:\s+\d{4})*)\s+(?:con|a|de|por|)\s*(\d+(?:\.\d+)?)\s*(?:lps|lempiras?)?/i;
+                // --- FORMATO 1 MEJORADO: MIXTO (4 dígitos + 2 dígitos) ---
+                // Ejemplo: "2772 7557 con 50 lps" -> 27,72,75,57 a 50
+                // Ejemplo: "7667 13 con 55 lps" -> 76,67,13 a 55
+                // Acepta grupos de 1 a 4 dígitos y tolera errores ortográficos
+                const revesDerechoRegex = /^((?:\d{4}|\d{1,2})(?:\s+(?:\d{4}|\d{1,2}))*)\s+(?:con|cpn|com|cn|cno|a|de|por|)\s*(\d+(?:\.\d+)?)\s*(?:lps|lempiras?)?$/i;
                 let match = limpia.match(revesDerechoRegex);
                 if (match) {
                     const grupos = match[1].trim().split(/\s+/);
                     const precio = parseFloat(match[2]);
                     if (precio > 0) {
                         grupos.forEach(grupo => {
-                            // Dividir el grupo de 4 dígitos en dos números de 2 dígitos
-                            const num1 = grupo.substring(0, 2);
-                            const num2 = grupo.substring(2, 4);
-                            // Validar que sean números de 00 a 99
-                            const val1 = parseInt(num1, 10);
-                            const val2 = parseInt(num2, 10);
-                            if (!isNaN(val1) && val1 >= 0 && val1 <= 99) {
-                                items.push({ numero: num1, precio: precio });
-                            }
-                            if (!isNaN(val2) && val2 >= 0 && val2 <= 99) {
-                                items.push({ numero: num2, precio: precio });
+                            if (grupo.length === 4) {
+                                // Si es de 4 dígitos, lo partimos
+                                const num1 = grupo.substring(0, 2);
+                                const num2 = grupo.substring(2, 4);
+                                if (parseInt(num1, 10) >= 0 && parseInt(num1, 10) <= 99) items.push({ numero: num1, precio: precio });
+                                if (parseInt(num2, 10) >= 0 && parseInt(num2, 10) <= 99) items.push({ numero: num2, precio: precio });
+                            } else {
+                                // Si es de 1 o 2 dígitos, lo agregamos (con padStart por si es de 1)
+                                const num = grupo.padStart(2, '0');
+                                if (parseInt(num, 10) >= 0 && parseInt(num, 10) <= 99) items.push({ numero: num, precio: precio });
                             }
                         });
-                        return; // Ya procesamos esta línea
+                        return; 
                     }
                 }
 
                 // --- FORMATO 2: PLECAS (número/precio separados por barra) ---
-                // Ejemplo: "19/10 29/10 28/10" → 19 a 10, 29 a 10, 28 a 10
                 const plecasRegex = /(\d{1,2})\/(\d+(?:\.\d+)?)/g;
                 let plecaMatch;
                 let encontradoPlecas = false;
@@ -1452,85 +1525,12 @@
                         encontradoPlecas = true;
                     }
                 }
-                if (encontradoPlecas) return; // Ya procesamos esta línea
+                if (encontradoPlecas) return; 
 
-                // --- FORMATO 3: SÍMBOLO > o < (precio > números separados por puntos) ---
-                // Ejemplo: "10>26.62.03.30.56.65.00.11" → 10 a 26,62,03,...
-                // Ejemplo: "20<46.64" → 20 a 46,64
-                const simboloRegex = /^(\d+(?:\.\d+)?)\s*([<>])\s*([\d.]+)$/;
-                let simMatch = limpia.match(simboloRegex);
-                if (simMatch) {
-                    const precio = parseFloat(simMatch[1]);
-                    const numerosStr = simMatch[3];
-                    if (precio > 0) {
-                        const numeros = numerosStr.split('.').filter(n => n !== '');
-                        numeros.forEach(num => {
-                            const val = parseInt(num, 10);
-                            if (!isNaN(val) && val >= 0 && val <= 99) {
-                                items.push({ numero: num.padStart(2, '0'), precio: precio });
-                            }
-                        });
-                        return; // Ya procesamos esta línea
-                    }
-                }
-
-                // --- FORMATO 4: "DE" (números + "de" + precio) ---
-                // Ejemplo: "78 de 50" → 78 a 50
-                // Ejemplo: "030 33 de 15" → 03, 30 y 33 a 15
-                const deRegex = /^([\d\s,]+)\s+de\s+(\d+(?:\.\d+)?)/i;
-                let deMatch = limpia.match(deRegex);
-                if (deMatch) {
-                    const numerosStr = deMatch[1].trim();
-                    const precio = parseFloat(deMatch[2]);
-                    if (precio > 0) {
-                        // Separar por comas o espacios
-                        const numeros = numerosStr.split(/[\s,]+/).filter(n => n !== '');
-                        numeros.forEach(num => {
-                            // NUEVA CONDICIÓN: Si el bloque tiene 3 dígitos, hacer revés y derecho
-                            if (num.length === 3) {
-                                const num1 = num.substring(0, 2);
-                                const num2 = num.substring(1, 3);
-                                const val1 = parseInt(num1, 10);
-                                const val2 = parseInt(num2, 10);
-                                if (!isNaN(val1) && val1 >= 0 && val1 <= 99) {
-                                    items.push({ numero: num1, precio: precio });
-                                }
-                                if (!isNaN(val2) && val2 >= 0 && val2 <= 99) {
-                                    items.push({ numero: num2, precio: precio });
-                                }
-                            } else {
-                                // Si tiene 1 o 2 dígitos, se procesa normal
-                                const val = parseInt(num, 10);
-                                if (!isNaN(val) && val >= 0 && val <= 99) {
-                                    items.push({ numero: num.padStart(2, '0'), precio: precio });
-                                }
-                            }
-                        });
-                        return; // Ya procesamos esta línea
-                    }
-                }
-
-                // --- FORMATO FALLBACK: Último intento (números + precio al final) ---
-                // Si no encajó en ningún formato, intentamos detectar números al inicio y precio al final
-                const fallbackRegex = /^([\d\s,]+)\s+(\d+(?:\.\d+)?)\s*(?:lps|lempiras?)?$/i;
-                let fallMatch = limpia.match(fallbackRegex);
-                if (fallMatch) {
-                    const numerosStr = fallMatch[1].trim();
-                    const precio = parseFloat(fallMatch[2]);
-                    if (precio > 0) {
-                        const numeros = numerosStr.split(/[\s,]+/).filter(n => n !== '');
-                        numeros.forEach(num => {
-                            const val = parseInt(num, 10);
-                            if (!isNaN(val) && val >= 0 && val <= 99) {
-                                items.push({ numero: num.padStart(2, '0'), precio: precio });
-                            }
-                        });
-                    }
-                }
-            });
+            }); // Fin del forEach de lineas
 
             return items;
-        }        
+        }
 
 
         // ==========================================

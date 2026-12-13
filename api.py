@@ -461,10 +461,22 @@ async def vender(venta: VentaRequest, authorization: str = Header(None)):
 
     conn = None
     try:
-        # === VALIDACIÓN DE PRECIO NEGATIVO ===
+        # === VALIDACIÓN DE ITEMS Y PRECIOS ===
+        if not venta.items:
+            raise HTTPException(status_code=400, detail="La venta no contiene ítems")
+
         for item in venta.items:
-            if item["precio"] <= 0:
-                raise HTTPException(status_code=400, detail="Todos los precios deben ser mayores a 0")
+            if "numero" not in item or "precio" not in item:
+                raise HTTPException(status_code=400, detail="Estructura de ítem inválida (falta numero o precio)")
+            
+            # Validar número (debe ser string de 2 dígitos, del 00 al 99)
+            numero_str = str(item["numero"])
+            if len(numero_str) != 2 or not numero_str.isdigit() or int(numero_str) < 0 or int(numero_str) > 99:
+                raise HTTPException(status_code=400, detail=f"Número inválido: '{item['numero']}'. Debe ser del 00 al 99.")
+            
+            # Validar precio numérico y mayor a cero
+            if not isinstance(item["precio"], (int, float)) or item["precio"] <= 0:
+                raise HTTPException(status_code=400, detail="Todos los precios deben ser numéricos y mayores a 0")
 
         # === VALIDACIÓN DE CLIENTE ===
         if not venta.cliente or venta.cliente.strip() == "":
@@ -574,10 +586,13 @@ async def vender(venta: VentaRequest, authorization: str = Header(None)):
         resultado = cursor.fetchone()
         if not resultado:
             raise HTTPException(status_code=404, detail="Usuario no encontrado")
-        limite_venta = resultado[0]
+        
+        # Forzar a float para evitar problemas de comparación con el Decimal de psycopg2
+        limite_venta = float(resultado[0]) if resultado[0] is not None else None
         id_mayorista = resultado[1]
 
         # Validar límite por número (usamos el precio más alto de la venta)
+        # Nota: max() es seguro aquí porque ya validamos que venta.items no está vacío
         precio_maximo = max(item["precio"] for item in venta.items)
         if limite_venta is not None and precio_maximo > limite_venta:
             raise HTTPException(

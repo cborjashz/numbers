@@ -5,7 +5,6 @@ from pydantic import BaseModel
 from datetime import datetime
 import psycopg2
 from reportlab.lib.pagesizes import letter
-from reportlab.lib.units import cm, mm
 from reportlab.pdfgen import canvas
 import io
 import os
@@ -59,6 +58,7 @@ def generar_recibo_pdf(
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=letter)
     width, height = letter
+
 
     # Colores base
     color_oro = (0.85, 0.65, 0.13)          # Para las líneas decorativas
